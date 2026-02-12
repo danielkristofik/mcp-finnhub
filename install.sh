@@ -54,16 +54,28 @@ if [ -z "$API_KEY" ]; then
   fi
 fi
 
-# ── Configure Claude Code (.mcp.json) ─────────────────────────
-# Claude Code reads MCP servers from .mcp.json in the project root.
-# We write it into the install dir so it works when opened in Claude Code.
-MCP_JSON="$INSTALL_DIR/.mcp.json"
+# ── Helper: write or merge MCP config into a JSON file ────────
+write_mcp_config() {
+  local config_file="$1"
+  local config_dir
+  config_dir=$(dirname "$config_file")
 
-if [ -n "$API_KEY" ]; then
-  echo ""
-  info "Configuring MCP server..."
+  mkdir -p "$config_dir"
 
-  cat > "$MCP_JSON" <<CONF
+  if [ -f "$config_file" ] && command -v jq >/dev/null 2>&1; then
+    TEMP=$(mktemp)
+    jq --arg entry "$ENTRY_POINT" --arg key "$API_KEY" '
+      .mcpServers.finnhub = {
+        "command": "node",
+        "args": [$entry],
+        "env": { "FINNHUB_API_KEY": $key }
+      }
+    ' "$config_file" > "$TEMP" && mv "$TEMP" "$config_file"
+    success "Updated $config_file"
+  elif [ -f "$config_file" ]; then
+    warn "jq not found – cannot merge into $config_file. Add finnhub MCP server manually."
+  else
+    cat > "$config_file" <<CONF
 {
   "mcpServers": {
     "finnhub": {
@@ -76,23 +88,32 @@ if [ -n "$API_KEY" ]; then
   }
 }
 CONF
-  success "Created $MCP_JSON"
+    success "Created $config_file"
+  fi
+}
 
-  # Also configure globally in ~/.claude/settings.json so it works
-  # from ANY project directory, not just mcp-finnhub.
+# ── Configure MCP server ──────────────────────────────────────
+if [ -n "$API_KEY" ]; then
+  echo ""
+  info "Configuring MCP server..."
+
+  # 1) Claude Desktop app (macOS / Linux)
+  #    macOS: ~/Library/Application Support/Claude/claude_desktop_config.json
+  #    Linux: ~/.config/Claude/claude_desktop_config.json
+  if [ "$(uname)" = "Darwin" ]; then
+    DESKTOP_CONFIG="$HOME/Library/Application Support/Claude/claude_desktop_config.json"
+  else
+    DESKTOP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/Claude/claude_desktop_config.json"
+  fi
+  write_mcp_config "$DESKTOP_CONFIG"
+
+  # 2) Claude Code CLI – project-level .mcp.json
+  write_mcp_config "$INSTALL_DIR/.mcp.json"
+
+  # 3) Claude Code CLI – global ~/.claude/settings.json
   CLAUDE_SETTINGS="$HOME/.claude/settings.json"
-  if [ -f "$CLAUDE_SETTINGS" ] && command -v jq >/dev/null 2>&1; then
-    TEMP=$(mktemp)
-    jq --arg entry "$ENTRY_POINT" --arg key "$API_KEY" '
-      .mcpServers.finnhub = {
-        "command": "node",
-        "args": [$entry],
-        "env": { "FINNHUB_API_KEY": $key }
-      }
-    ' "$CLAUDE_SETTINGS" > "$TEMP" && mv "$TEMP" "$CLAUDE_SETTINGS"
-    success "Updated $CLAUDE_SETTINGS with finnhub server."
-  elif [ -f "$CLAUDE_SETTINGS" ]; then
-    warn "jq not found – cannot update global settings. Add finnhub MCP server manually."
+  if [ -f "$CLAUDE_SETTINGS" ]; then
+    write_mcp_config "$CLAUDE_SETTINGS"
   fi
 fi
 
@@ -104,7 +125,12 @@ echo "Entry point: $ENTRY_POINT"
 echo ""
 
 if [ -z "$API_KEY" ]; then
-  echo "To configure manually, create .mcp.json in your project root:"
+  echo "To configure manually, add this to your Claude config:"
+  echo ""
+  echo "  Claude Desktop (macOS): ~/Library/Application Support/Claude/claude_desktop_config.json"
+  echo "  Claude Desktop (Linux): ~/.config/Claude/claude_desktop_config.json"
+  echo "  Claude Code (project):  .mcp.json in project root"
+  echo "  Claude Code (global):   ~/.claude/settings.json"
   echo ""
   cat <<EOF
 {
@@ -119,8 +145,6 @@ if [ -z "$API_KEY" ]; then
   }
 }
 EOF
-  echo ""
-  echo "Or add the same block to ~/.claude/settings.json for global access."
   echo ""
   echo "Get your API key at: https://finnhub.io/register"
 fi
