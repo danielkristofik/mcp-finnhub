@@ -35,11 +35,26 @@ npm --prefix "$INSTALL_DIR" run build
 ENTRY_POINT="$INSTALL_DIR/build/index.js"
 
 # ── API key ────────────────────────────────────────────────────
-echo ""
-info "Finnhub API key setup"
-echo "Get your free API key at: https://finnhub.io/register"
-echo ""
-read -rp "Enter your Finnhub API key (or press Enter to skip): " API_KEY
+# Accept key via env var, CLI argument, or interactive prompt.
+# read from /dev/tty so it works even when piped via curl | bash.
+API_KEY="${FINNHUB_API_KEY:-${1:-}}"
+
+if [ -z "$API_KEY" ]; then
+  echo ""
+  info "Finnhub API key setup"
+  echo "Get your free API key at: https://finnhub.io/register"
+  echo ""
+  if [ -t 0 ]; then
+    # stdin is a terminal – read normally
+    read -rp "Enter your Finnhub API key (or press Enter to skip): " API_KEY
+  elif [ -e /dev/tty ]; then
+    # stdin is piped (curl | bash) – read from tty
+    read -rp "Enter your Finnhub API key (or press Enter to skip): " API_KEY < /dev/tty
+  else
+    warn "Non-interactive shell – skipping API key prompt."
+    warn "Re-run with: FINNHUB_API_KEY=your_key bash install.sh"
+  fi
+fi
 
 # ── Configure Claude ───────────────────────────────────────────
 CLAUDE_CONFIG_DIR="$HOME/.claude"
