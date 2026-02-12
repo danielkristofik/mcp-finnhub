@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO="https://github.com/danielkristofik/mcp-finnhub.git"
+INSTALL_DIR="${MCP_FINNHUB_DIR:-$HOME/.mcp-finnhub}"
+
+info()    { printf '\033[1;34m%s\033[0m\n' "$1"; }
+success() { printf '\033[1;32m%s\033[0m\n' "$1"; }
+warn()    { printf '\033[1;33m%s\033[0m\n' "$1"; }
+err()     { printf '\033[1;31m%s\033[0m\n' "$1" >&2; exit 1; }
+
+# ── Prerequisites ──────────────────────────────────────────────
+command -v node >/dev/null 2>&1 || err "Node.js is required (>= 18). Install from https://nodejs.org"
+NODE_MAJOR=$(node -e 'console.log(process.versions.node.split(".")[0])')
+[ "$NODE_MAJOR" -ge 18 ] || err "Node.js >= 18 required, found v$(node -v)"
+command -v npm  >/dev/null 2>&1 || err "npm is required"
+command -v git  >/dev/null 2>&1 || err "git is required"
+
+# ── Clone or update ───────────────────────────────────────────
+if [ -d "$INSTALL_DIR" ]; then
+  info "Updating existing installation in $INSTALL_DIR..."
+  git -C "$INSTALL_DIR" pull --ff-only
+else
+  info "Cloning to $INSTALL_DIR..."
+  git clone "$REPO" "$INSTALL_DIR"
+fi
+
+# ── Install & build ───────────────────────────────────────────
+info "Installing dependencies..."
+npm --prefix "$INSTALL_DIR" install --production=false
+
+info "Building..."
+npm --prefix "$INSTALL_DIR" run build
+
+ENTRY_POINT="$INSTALL_DIR/build/index.js"
+
+# ── API key ────────────────────────────────────────────────────
+echo ""
+info "Finnhub API key setup"
+echo "Get your free API key at: https://finnhub.io/register"
+echo ""
+read -rp "Enter your Finnhub API key (or press Enter to skip): " API_KEY
+
+# ── Configure Claude ───────────────────────────────────────────
+CLAUDE_CONFIG_DIR="$HOME/.claude"
+CLAUDE_CONFIG="$CLAUDE_CONFIG_DIR/claude_desktop_config.json"
+
+if [ -n "$API_KEY" ]; then
+  echo ""
+  info "Configuring Claude..."
+
+  mkdir -p "$CLAUDE_CONFIG_DIR"
+
+  # Build the MCP server entry
+  if [ -f "$CLAUDE_CONFIG" ]; then
+    # Check if jq is available for merging
+    if command -v jq >/dev/null 2>&1; then
+      TEMP=$(mktemp)
+      jq --arg entry "$ENTRY_POINT" --arg key "$API_KEY" '
+        .mcpServers.finnhub = {
+          "command": "node",
+          "args": [$entry],
+          "env": { "FINNHUB_API_KEY": $key }
+        }
+      ' "$CLAUDE_CONFIG" > "$TEMP" && mv "$TEMP" "$CLAUDE_CONFIG"
+      success "Updated $CLAUDE_CONFIG with finnhub server."
+    else
+      warn "jq not found – cannot auto-merge config. Add manually (see below)."
+    fi
+  else
+    # Create new config
+    cat > "$CLAUDE_CONFIG" <<CONF
+{
+  "mcpServers": {
+    "finnhub": {
+      "command": "node",
+      "args": ["$ENTRY_POINT"],
+      "env": {
+        "FINNHUB_API_KEY": "$API_KEY"
+      }
+    }
+  }
+}
+CONF
+    success "Created $CLAUDE_CONFIG"
+  fi
+fi
+
+# ── Done ───────────────────────────────────────────────────────
+echo ""
+success "Installation complete!"
+echo ""
+echo "Entry point: $ENTRY_POINT"
+echo ""
+
+if [ -z "$API_KEY" ]; then
+  echo "Add to your Claude config (~/.claude/claude_desktop_config.json):"
+  echo ""
+  cat <<EOF
+{
+  "mcpServers": {
+    "finnhub": {
+      "command": "node",
+      "args": ["$ENTRY_POINT"],
+      "env": {
+        "FINNHUB_API_KEY": "YOUR_API_KEY"
+      }
+    }
+  }
+}
+EOF
+  echo ""
+  echo "Get your API key at: https://finnhub.io/register"
+fi
+
+echo ""
+echo "Available tools:"
+echo "  - get_earnings_calendar   Earnings dates & EPS estimates"
+echo "  - get_economic_calendar   CPI, PPI, FOMC, NFP, GDP..."
+echo "  - get_company_news        Company news & corporate events"
+echo "  - get_quote               Real-time stock quote"
+echo ""
