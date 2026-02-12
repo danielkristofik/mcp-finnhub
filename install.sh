@@ -45,10 +45,8 @@ if [ -z "$API_KEY" ]; then
   echo "Get your free API key at: https://finnhub.io/register"
   echo ""
   if [ -t 0 ]; then
-    # stdin is a terminal – read normally
     read -rp "Enter your Finnhub API key (or press Enter to skip): " API_KEY
   elif [ -e /dev/tty ]; then
-    # stdin is piped (curl | bash) – read from tty
     read -rp "Enter your Finnhub API key (or press Enter to skip): " API_KEY < /dev/tty
   else
     warn "Non-interactive shell – skipping API key prompt."
@@ -56,35 +54,16 @@ if [ -z "$API_KEY" ]; then
   fi
 fi
 
-# ── Configure Claude ───────────────────────────────────────────
-CLAUDE_CONFIG_DIR="$HOME/.claude"
-CLAUDE_CONFIG="$CLAUDE_CONFIG_DIR/claude_desktop_config.json"
+# ── Configure Claude Code (.mcp.json) ─────────────────────────
+# Claude Code reads MCP servers from .mcp.json in the project root.
+# We write it into the install dir so it works when opened in Claude Code.
+MCP_JSON="$INSTALL_DIR/.mcp.json"
 
 if [ -n "$API_KEY" ]; then
   echo ""
-  info "Configuring Claude..."
+  info "Configuring MCP server..."
 
-  mkdir -p "$CLAUDE_CONFIG_DIR"
-
-  # Build the MCP server entry
-  if [ -f "$CLAUDE_CONFIG" ]; then
-    # Check if jq is available for merging
-    if command -v jq >/dev/null 2>&1; then
-      TEMP=$(mktemp)
-      jq --arg entry "$ENTRY_POINT" --arg key "$API_KEY" '
-        .mcpServers.finnhub = {
-          "command": "node",
-          "args": [$entry],
-          "env": { "FINNHUB_API_KEY": $key }
-        }
-      ' "$CLAUDE_CONFIG" > "$TEMP" && mv "$TEMP" "$CLAUDE_CONFIG"
-      success "Updated $CLAUDE_CONFIG with finnhub server."
-    else
-      warn "jq not found – cannot auto-merge config. Add manually (see below)."
-    fi
-  else
-    # Create new config
-    cat > "$CLAUDE_CONFIG" <<CONF
+  cat > "$MCP_JSON" <<CONF
 {
   "mcpServers": {
     "finnhub": {
@@ -97,7 +76,23 @@ if [ -n "$API_KEY" ]; then
   }
 }
 CONF
-    success "Created $CLAUDE_CONFIG"
+  success "Created $MCP_JSON"
+
+  # Also configure globally in ~/.claude/settings.json so it works
+  # from ANY project directory, not just mcp-finnhub.
+  CLAUDE_SETTINGS="$HOME/.claude/settings.json"
+  if [ -f "$CLAUDE_SETTINGS" ] && command -v jq >/dev/null 2>&1; then
+    TEMP=$(mktemp)
+    jq --arg entry "$ENTRY_POINT" --arg key "$API_KEY" '
+      .mcpServers.finnhub = {
+        "command": "node",
+        "args": [$entry],
+        "env": { "FINNHUB_API_KEY": $key }
+      }
+    ' "$CLAUDE_SETTINGS" > "$TEMP" && mv "$TEMP" "$CLAUDE_SETTINGS"
+    success "Updated $CLAUDE_SETTINGS with finnhub server."
+  elif [ -f "$CLAUDE_SETTINGS" ]; then
+    warn "jq not found – cannot update global settings. Add finnhub MCP server manually."
   fi
 fi
 
@@ -109,7 +104,7 @@ echo "Entry point: $ENTRY_POINT"
 echo ""
 
 if [ -z "$API_KEY" ]; then
-  echo "Add to your Claude config (~/.claude/claude_desktop_config.json):"
+  echo "To configure manually, create .mcp.json in your project root:"
   echo ""
   cat <<EOF
 {
@@ -124,6 +119,8 @@ if [ -z "$API_KEY" ]; then
   }
 }
 EOF
+  echo ""
+  echo "Or add the same block to ~/.claude/settings.json for global access."
   echo ""
   echo "Get your API key at: https://finnhub.io/register"
 fi
